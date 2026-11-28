@@ -4,7 +4,7 @@ import hashlib
 import json
 import math
 
-from models import Device, ForecastEvent, MinuteAggregate, RawBatch, db
+from models import Alert, Device, ForecastEvent, MinuteAggregate, RawBatch, db
 
 MIN_PLAUSIBLE_YEAR = 2020
 MAX_FUTURE_S = 86400
@@ -155,7 +155,33 @@ def set_link_status(device_code, status):
         return False
     device.link_status = status
     device.save()
+    _sync_offline_alert(device, status)
     return True
+
+
+DEVICE_OFFLINE_RULE = "device_offline"
+
+
+def _sync_offline_alert(device, status):
+    """Abre device_offline al caer el dispositivo y la cierra al volver.
+
+    Idempotente: un segundo 'offline' no duplica y un 'online' sin alerta
+    abierta no hace nada. El cierre deja closed_at igual que las demas reglas,
+    asi que el Cloud lo aprende por el upload_alerts existente.
+    """
+    open_alert = Alert.get_or_none(
+        (Alert.room_id == device.room_id)
+        & (Alert.rule == DEVICE_OFFLINE_RULE)
+        & (Alert.closed_at.is_null(True)))
+    if status == "offline" and open_alert is None:
+        Alert.create(
+            room_id=device.room_id, rule=DEVICE_OFFLINE_RULE,
+            message="Device {} disconnected (broker last will)".format(
+                device.device_id))
+    elif status == "online" and open_alert is not None:
+        now = datetime.datetime.utcnow()
+        open_alert.closed_at = max(now, open_alert.opened_at or now)
+        open_alert.save()
 
 
 def store_forecast(device_code, body, received_at=None):
