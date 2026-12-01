@@ -42,6 +42,14 @@ NOISE_LIMIT_DBA = float(os.getenv("NOISE_LIMIT_DBA", "65"))
 NOISE_LIMIT_MINUTES = int(os.getenv("NOISE_LIMIT_MINUTES", "2"))
 PPD_LIMIT_PCT = float(os.getenv("PPD_LIMIT_PCT", "20"))
 
+# El montaje USB no tiene microfono: el potenciometro (ADC 0..4095) simula el
+# ruido de la sala. Se convierte a dB con la misma escala lineal del firmware
+# para que el ruido, sus umbrales y sus alertas funcionen. POT_AS_NOISE=false
+# vuelve a enviar el minuto sin datos acusticos.
+POT_AS_NOISE = os.getenv("POT_AS_NOISE", "true").strip().lower() not in ("0", "false", "no")
+POT_NOISE_MIN_DB = float(os.getenv("POT_NOISE_MIN_DB", "30"))
+POT_NOISE_MAX_DB = float(os.getenv("POT_NOISE_MAX_DB", "99.9"))
+
 # Minutos normales CONSECUTIVOS que hacen falta para cerrar una alerta abierta.
 # Sin la variable (None), cada sala cierra con la ventana de su umbral
 # (sustained_minutes) o, si no tiene umbral propio, con NOISE_LIMIT_MINUTES.
