@@ -102,6 +102,26 @@ def rooms():
     return jsonify(rooms=out)
 
 
+@app.get("/api/v1/rooms/<room_id>/thresholds")
+def room_thresholds(room_id):
+    """
+    Umbrales vigentes de una sala, tal como los descargo el Edge del cloud.
+
+    Los usa el puente USB para pasarselos al ESP32: asi el semaforo y el buzzer
+    del dispositivo siguen lo que configura el administrador. Una sala sin
+    umbrales devuelve una lista vacia y el dispositivo conserva los suyos.
+    """
+    rows = (thresholds.RoomThreshold.select()
+            .where(thresholds.RoomThreshold.room_id == room_id)
+            .order_by(thresholds.RoomThreshold.metric))
+    return jsonify(room_id=room_id, thresholds=[{
+        "metric": t.metric,
+        "warn_value": t.warn_value,
+        "critical_value": t.critical_value,
+        "sustained_minutes": t.sustained_minutes,
+    } for t in rows])
+
+
 @app.get("/api/v1/rooms/<room_id>/minutes")
 def minutes(room_id):
     limit = min(int(request.args.get("limit", 60)), 1440)

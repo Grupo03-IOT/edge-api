@@ -95,6 +95,28 @@ def enable_colors():
     return True
 
 
+# Metricas del cloud que el ESP32 aplica en su semaforo y su buzzer.
+DEVICE_METRICS = ("temp_c", "rh_pct", "laeq")
+
+
+def config_line(items):
+    """
+    Linea CFG para el ESP32 con los umbrales de la sala, o None si no hay.
+
+    Formato: "CFG temp_c=26:28 laeq=55:60" (advertencia:critico). Sin nivel
+    critico se envia solo la advertencia y el firmware deduce el rojo.
+    """
+    parts = []
+    for item in sorted(items, key=lambda t: t.get("metric", "")):
+        metric, warn = item.get("metric"), item.get("warn_value")
+        if metric not in DEVICE_METRICS or warn is None:
+            continue
+        critical = item.get("critical_value")
+        value = f"{float(warn):g}" if critical is None else f"{float(warn):g}:{float(critical):g}"
+        parts.append(f"{metric}={value}")
+    return "CFG " + " ".join(parts) if parts else None
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", help="Puerto USB, por ejemplo COM5")
@@ -105,6 +127,9 @@ def main():
     parser.add_argument("--window-s", type=int, choices=range(1, 61), default=2, metavar="1..60")
     parser.add_argument("--outbox", type=Path, default=Path("serial-outbox.json"),
                         help="Cola local persistente para reintentar si Edge se desconecta")
+    parser.add_argument("--thresholds-every", type=int, default=30, metavar="S",
+                        help="Cada cuantos segundos se piden al Edge los umbrales de la sala "
+                             "para enviarlos al ESP32 (0 desactiva)")
     parser.add_argument("--echo", action="store_true",
                         help="Muestra cada linea del ESP32, como el Serial Monitor")
     args = parser.parse_args()
@@ -144,6 +169,11 @@ def main():
                 time.sleep(0.1)
 
     boot_id, seq, next_retry, last_warning = str(uuid.uuid4()), 0, 0.0, 0.0
+    # Umbrales del cloud hacia el ESP32: se piden al Edge y se escriben por USB
+    # solo cuando cambian, o de nuevo si el ESP32 se reinicia.
+    edge_base = args.edge_url.split("/api/")[0]
+    thresholds_url = f"{edge_base}/api/v1/rooms/{args.room}/thresholds"
+    next_thresholds, last_config = 0.0, None
     sensor_parser = SensorParser()
     print(f"USB {port} a 115200 -> {args.edge_url} | sala {args.room}", flush=True)
     print("Cierra Serial Monitor/Serial Plotter: el puerto solo admite un lector.", flush=True)
@@ -161,6 +191,24 @@ def main():
                 line = connection.readline().decode("utf-8", errors="replace")
                 if args.echo and line.strip():
                     print(colorize(line.rstrip()) if colors else line.rstrip(), flush=True)
+                if "Prueba integral iniciada" in line:
+                    # El ESP32 arranco con sus valores de fabrica: hay que reenviarlos.
+                    last_config, next_thresholds = None, 0.0
+                if args.thresholds_every > 0 and time.monotonic() >= next_thresholds:
+                    next_thresholds = time.monotonic() + args.thresholds_every
+                    try:
+                        reply = http.get(thresholds_url, timeout=(0.4, 0.8))
+                        reply.raise_for_status()
+                        command = config_line(reply.json().get("thresholds", []))
+                        if command and command != last_config:
+                            connection.write((command + "\n").encode("ascii"))
+                            last_config = command
+                            print(f"Umbrales -> ESP32: {command}", flush=True)
+                    except (requests.RequestException, ValueError) as exc:
+                        if time.monotonic() - last_warning > 10:
+                            print(f"Umbrales: no se pudieron consultar al Edge: {exc}",
+                                  file=sys.stderr, flush=True)
+                            last_warning = time.monotonic()
                 data = sensor_parser.feed(line)
                 if data:
                     seq += 1
