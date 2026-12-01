@@ -178,6 +178,7 @@ def evaluate_rules(agg):
     """Alertas locales. Se resuelven en el Edge para responder sin internet."""
     _rule_sustained_noise(agg)
     _rule_discomfort(agg)
+    _rule_high_humidity(agg)
 
 
 def _rule_sustained_noise(agg):
@@ -212,6 +213,27 @@ def _rule_discomfort(agg):
             "Thermal discomfort: PPD {:.0f}% ({})".format(
                 agg.ppd or 0, agg.thermal_verdict),
             agg.ppd, closing)
+
+
+def _rule_high_humidity(agg):
+    """
+    Humedad por encima del limite durante varios minutos seguidos.
+
+    Solo se vigila si el administrador configuro un umbral de humedad: sin el,
+    el Edge no inventa un limite propio y la sala no abre alertas de humedad.
+    """
+    t = thresholds.for_room(agg.room_id, "rh_pct")
+    if t is None:
+        return
+    limite, minutos = t.warn_value, max(1, t.sustained_minutes)
+    recent = _recent_consecutive(agg, minutos)
+    over = (len(recent) >= minutos
+            and all(m.rh_pct is not None and m.rh_pct > limite for m in recent))
+    closing = _close_window(agg, minutos,
+                            lambda m: m.rh_pct is not None and m.rh_pct <= limite)
+    _toggle(agg, "high_humidity", over,
+            "Humidity above {:.0f}% for {} min".format(limite, minutos),
+            agg.rh_pct, closing)
 
 
 def _recent_consecutive(agg, n):
