@@ -73,6 +73,8 @@ def main():
     parser.add_argument("--window-s", type=int, choices=range(1, 61), default=2, metavar="1..60")
     parser.add_argument("--outbox", type=Path, default=Path("serial-outbox.json"),
                         help="Cola local persistente para reintentar si Edge se desconecta")
+    parser.add_argument("--echo", action="store_true",
+                        help="Muestra cada linea del ESP32, como el Serial Monitor")
     args = parser.parse_args()
     try:
         import serial
@@ -98,7 +100,15 @@ def main():
     def save():
         temporary = args.outbox.with_suffix(args.outbox.suffix + ".tmp")
         temporary.write_text(json.dumps(list(pending)), encoding="utf-8")
-        temporary.replace(args.outbox)
+        # Windows puede bloquear el archivo un instante (antivirus, indexador).
+        for attempt in range(5):
+            try:
+                temporary.replace(args.outbox)
+                return
+            except PermissionError:
+                if attempt == 4:
+                    raise
+                time.sleep(0.1)
 
     boot_id, seq, next_retry, last_warning = str(uuid.uuid4()), 0, 0.0, 0.0
     sensor_parser = SensorParser()
@@ -115,7 +125,10 @@ def main():
         with connection, requests.Session() as http:
             # Limita el tiempo HTTP para seguir vaciando el buffer serial cada 2 s.
             while True:
-                data = sensor_parser.feed(connection.readline().decode("utf-8", errors="replace"))
+                line = connection.readline().decode("utf-8", errors="replace")
+                if args.echo and line.strip():
+                    print(line.rstrip(), flush=True)
+                data = sensor_parser.feed(line)
                 if data:
                     seq += 1
                     pending.append({"device_id": args.device, "room_id": args.room,

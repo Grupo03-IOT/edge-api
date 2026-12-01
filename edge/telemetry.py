@@ -1,10 +1,17 @@
-"""Lecturas del montaje DHT22/PIR/HC-SR04, sin inventar datos acusticos."""
+"""
+Lecturas del montaje DHT22/PIR/HC-SR04 con el potenciometro como ruido simulado.
+
+El montaje no tiene microfono. Con POT_AS_NOISE (por defecto) el ADC del
+potenciometro se convierte a dB con la escala del firmware; sin esa opcion el
+minuto viaja sin datos acusticos.
+"""
 import datetime
 import hashlib
 import json
 import math
 
 import config
+from acoustics import leq
 from comfort import pmv_ppd, verdict
 from ingest import InvalidBatch, batch_key, minute_key_of, resolve_timestamp
 from models import Device, MinuteAggregate, TelemetryBatch, db
@@ -96,6 +103,43 @@ def latest_sensors(room_id, minute_key):
     return json.dumps(sensors)
 
 
+def potentiometer_db(adc):
+    """Ruido simulado: escala lineal del ADC (0..4095) entre POT_NOISE_MIN_DB y POT_NOISE_MAX_DB."""
+    return config.POT_NOISE_MIN_DB + (config.POT_NOISE_MAX_DB - config.POT_NOISE_MIN_DB) * adc / 4095.0
+
+
+def exceeded_level(samples, fraction):
+    """Nivel superado durante `fraction` del tiempo (L10 = 0.10, L90 = 0.90)."""
+    ordered = sorted(samples, key=lambda item: item[0], reverse=True)
+    total = sum(weight for _, weight in ordered)
+    accumulated = 0.0
+    for level, weight in ordered:
+        accumulated += weight
+        if accumulated >= fraction * total:
+            return level
+    return ordered[-1][0]
+
+
+def simulated_noise(bodies):
+    """
+    Metricas acusticas del minuto a partir del potenciometro.
+
+    Cada muestra representa window_s segundos. El LAeq es el promedio energetico
+    (nunca aritmetico) de esos segundos; los percentiles se ponderan igual.
+    """
+    if not config.POT_AS_NOISE:
+        return dict(laeq=None, l10=None, l50=None, l90=None, lmax=None, lmin=None)
+    samples = [(potentiometer_db(b["sensors"]["potentiometer"]), b["window_s"]) for b in bodies]
+    per_second = [level for level, weight in samples for _ in range(weight)]
+    rounded = lambda value: round(value, 1)
+    return dict(laeq=rounded(leq(per_second)),
+                l10=rounded(exceeded_level(samples, 0.10)),
+                l50=rounded(exceeded_level(samples, 0.50)),
+                l90=rounded(exceeded_level(samples, 0.90)),
+                lmax=rounded(max(level for level, _ in samples)),
+                lmin=rounded(min(level for level, _ in samples)))
+
+
 def aggregate_values(room_id, minute_key):
     rows = list(TelemetryBatch.select().where(
         (TelemetryBatch.room_id == room_id) & (TelemetryBatch.minute_key == minute_key)))
@@ -115,7 +159,7 @@ def aggregate_values(room_id, minute_key):
     occupied = sum(b["window_s"] for b in bodies if b["sensors"]["movement"])
     return dict(room_id=room_id, minute_key=minute_key,
                 ts=datetime.datetime.strptime(minute_key, "%Y-%m-%dT%H:%M"),
-                laeq=None, l10=None, l50=None, l90=None, lmax=None, lmin=None,
+                **simulated_noise(bodies),
                 temp_c=round(temp, 2) if temp is not None else None,
                 rh_pct=round(rh, 1) if rh is not None else None,
                 pmv=pmv, ppd=ppd, thermal_verdict=verdict(pmv) if pmv is not None else None,
