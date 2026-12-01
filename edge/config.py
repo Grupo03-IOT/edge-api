@@ -33,6 +33,13 @@ THRESHOLDS_REFRESH_S = int(os.getenv("THRESHOLDS_REFRESH_S", "60"))
 HEARTBEAT_URL = os.getenv(
     "HEARTBEAT_URL", "http://127.0.0.1:8080/api/v1/edges/heartbeat")
 HEARTBEAT_S = int(os.getenv("HEARTBEAT_S", "60"))
+
+# Muestras en vivo (ver live.py): por defecto, la misma ruta de CLOUD_URL con
+# /live-samples en vez de /readings, asi no hace falta configurar otra URL.
+LIVE_ENABLED = os.getenv("LIVE_ENABLED", "true").strip().lower() not in ("0", "false", "no")
+LIVE_URL = os.getenv("LIVE_URL", CLOUD_URL.rsplit("/readings", 1)[0] + "/live-samples")
+LIVE_S = max(1, int(os.getenv("LIVE_S", "5")))
+LIVE_MAX_AGE_S = int(os.getenv("LIVE_MAX_AGE_S", "30"))
 EDGE_CODE = os.getenv("EDGE_CODE", "edge-1")
 EDGE_VERSION = "0.1.0"
 

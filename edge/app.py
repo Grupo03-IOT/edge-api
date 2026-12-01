@@ -24,9 +24,10 @@ import device_commands
 import mqtt_ingest
 import thresholds
 from aggregator import pending_alerts_query, start as start_worker, to_cloud_payload
-from ingest import InvalidBatch, store_batch
+from ingest import InvalidBatch, resolve_timestamp, store_batch
 from models import Alert, Device, MinuteAggregate, RawBatch, TelemetryBatch, db, init_db
 from telemetry import store_telemetry
+import live
 
 app = Flask(__name__)
 
@@ -77,6 +78,9 @@ def ingest_telemetry():
     except InvalidBatch as exc:
         events.record_rejected(body, "{} {}".format(exc.message, exc.fields))
         return jsonify(error=exc.message, fields=exc.fields), 400
+    # Con un reloj sospechoso, resolve_timestamp ya devuelve la hora de llegada.
+    if not duplicate:
+        live.record_telemetry(body, resolve_timestamp(body["ts"], datetime.datetime.utcnow())[0])
     return jsonify(status="duplicate" if duplicate else "ok", seq=seq,
                    clock_suspect=suspect), 200 if duplicate else 201
 
@@ -205,6 +209,11 @@ if __name__ == "__main__":
     print("Umbrales ->  {}  cada {}s".format(
         config.THRESHOLDS_URL, config.THRESHOLDS_REFRESH_S))
     heartbeat.start()
+    if config.LIVE_ENABLED:
+        live.start()
+        print("En vivo  ->  {}  cada {}s".format(config.LIVE_URL, config.LIVE_S))
+    else:
+        print("En vivo  ->  desactivado")
     print("Latido   ->  {}  cada {}s como {} en {}".format(
         config.HEARTBEAT_URL, config.HEARTBEAT_S, config.EDGE_CODE, config.SITE_CODE))
     # El servidor de Flask avisa el mismo de que no es para produccion: es de un
