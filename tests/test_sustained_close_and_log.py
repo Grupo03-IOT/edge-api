@@ -129,9 +129,11 @@ class RoomCloseWindowTest(AlertRulesCase):
 
     def room_thresholds(self, minutes):
         limits = {"laeq": 65.0, "ppd": 20.0}
+        # Como el Edge real: una metrica sin umbral en la sala devuelve None.
         aggregator.thresholds.for_room.side_effect = (
             lambda room_id, metric: SimpleNamespace(
-                warn_value=limits[metric], sustained_minutes=minutes))
+                warn_value=limits[metric], sustained_minutes=minutes)
+            if metric in limits else None)
 
     def assert_closes_at(self, rule, minutes):
         for _ in range(minutes - 1):
