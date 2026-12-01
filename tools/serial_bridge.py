@@ -4,6 +4,7 @@ from collections import deque
 import datetime
 import json
 import math
+import os
 from pathlib import Path
 import re
 import sys
@@ -63,6 +64,37 @@ class SensorParser:
         return None
 
 
+# Colores ANSI para --echo: el semáforo del firmware se ve como una barra de color.
+# Solo caracteres ASCII: la consola de Windows puede no tener los símbolos Unicode.
+_ESC = "\x1b["
+_RESET = _ESC + "0m"
+_LED = {"VERDE": _ESC + "1;97;42m", "AMARILLO": _ESC + "1;30;43m", "ROJO": _ESC + "1;97;41m"}
+_WORD = {"VERDE": _ESC + "1;32m", "AMARILLO": _ESC + "1;33m", "ROJO": _ESC + "1;31m"}
+
+
+def colorize(line):
+    """Pinta las líneas del semáforo, el detalle por parámetro y el buzzer."""
+    match = re.match(r"LED (VERDE|AMARILLO|ROJO)\b", line)
+    if match:
+        return f"{_LED[match[1]]}   {line}   {_RESET}"
+    if line.startswith("ESTADO: SIN DATOS"):
+        return f"{_ESC}1;97;100m   {line}   {_RESET}"
+    if line.startswith("Detalle:"):
+        return re.sub(r"\b(VERDE|AMARILLO|ROJO)\b", lambda m: f"{_WORD[m[1]]}{m[1]}{_RESET}", line)
+    if line.startswith("Buzzer"):
+        return f"{_ESC}1;35m{line}{_RESET}"
+    return line
+
+
+def enable_colors():
+    """Activa los códigos ANSI en la consola de Windows (sin efecto si no es una consola)."""
+    if not sys.stdout.isatty():
+        return False
+    if os.name == "nt":
+        os.system("")  # habilita el modo de terminal virtual de la consola
+    return True
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", help="Puerto USB, por ejemplo COM5")
@@ -76,6 +108,7 @@ def main():
     parser.add_argument("--echo", action="store_true",
                         help="Muestra cada linea del ESP32, como el Serial Monitor")
     args = parser.parse_args()
+    colors = args.echo and enable_colors()
     try:
         import serial
         from serial.tools import list_ports
@@ -127,7 +160,7 @@ def main():
             while True:
                 line = connection.readline().decode("utf-8", errors="replace")
                 if args.echo and line.strip():
-                    print(line.rstrip(), flush=True)
+                    print(colorize(line.rstrip()) if colors else line.rstrip(), flush=True)
                 data = sensor_parser.feed(line)
                 if data:
                     seq += 1
